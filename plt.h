@@ -2,10 +2,6 @@
 #ifndef INCLUDE_PLT_H
 #define INCLUDE_PLT_H
 
-#ifndef Py_PYTHON_H
-#include <Python.h>
-#endif // Py_PYTHON_H
-
 #ifdef PLT_STATIC
 #define PLT_CDEC static
 #else
@@ -17,8 +13,10 @@
 typedef struct
 {
     void (*grid)(void);
-    void (*plot)(const double *x, const double *y, int len, const char *fmt, ...);
-    void (*scatter)(const double *x, const double *y, int len);
+    void (*plot)(const float *x, const float *y, int len, const char *fmt, ...);
+    void (*scatter)(const float *x, const float *y, int len);
+    void (*plot_d)(const double *x, const double *y, int len, const char *fmt, ...);
+    void (*scatter_d)(const double *x, const double *y, int len);
     void (*show)(void);
     void (*subplot)(int nrows, int ncols, int index);
     void (*title)(const char *title);
@@ -34,6 +32,10 @@ PLT_CDEC plt plt_import(void);
 
 #ifdef PLT_IMPLEMENTATION
 
+#ifndef Py_PYTHON_H
+#include <Python.h>
+#endif // Py_PYTHON_H
+
 #include <stdio.h>  // fprintf, fflush
 #include <stdlib.h> // exit
 
@@ -46,8 +48,10 @@ PLT_CDEC plt plt_import(void);
 // API functions declaration
 
 static void plt__grid(void);
-static void plt__plot(const double *x, const double *y, int len, const char *fmt, ...);
-static void plt__scatter(const double *x, const double *y, int len);
+static void plt__plot(const float *x, const float *y, int len, const char *fmt, ...);
+static void plt__scatter(const float *x, const float *y, int len);
+static void plt__plot_d(const double *x, const double *y, int len, const char *fmt, ...);
+static void plt__scatter_d(const double *x, const double *y, int len);
 static void plt__show(void);
 static void plt__subplot(int nrows, int ncols, int index);
 static void plt__title(const char *title);
@@ -66,7 +70,8 @@ static void plt__py_plot(PyObject *x, PyObject *y, PyObject *fmt, PyObject *kwar
 static PyObject *plt__function(const char *name);
 static PyObject *plt__module(void);
 static PyObject *plt__pydict_from(va_list list);
-static PyObject *plt__pylist_from(const double *items, Py_ssize_t len);
+static PyObject *plt__pylist_from(const float *items, Py_ssize_t len);
+static PyObject *plt__pylist_d_from(const double *items, Py_ssize_t len);
 
 #define PLT__ASSERT_NON_NULL(ptr, msg) plt__assert_non_null((ptr), (msg), #ptr)
 
@@ -79,6 +84,8 @@ PLT_CDEF plt plt_import(void)
         .grid = plt__grid,
         .plot = plt__plot,
         .scatter = plt__scatter,
+        .plot_d = plt__plot_d,
+        .scatter_d = plt__scatter_d,
         .show = plt__show,
         .subplot = plt__subplot,
         .title = plt__title,
@@ -93,7 +100,7 @@ static void plt__grid(void)
     plt__pyobj_check(result);
 }
 
-static void plt__plot(const double *x, const double *y, int len, const char *fmt, ...)
+static void plt__plot(const float *x, const float *y, int len, const char *fmt, ...)
 {
     PLT__ASSERT_NON_NULL(y, "plt.plot");
     PyObject *x_list = NULL;
@@ -124,12 +131,53 @@ static void plt__plot(const double *x, const double *y, int len, const char *fmt
     plt__py_plot(x_list, y_list, fmt_uni, kwargs_dict);
 }
 
-static void plt__scatter(const double *x, const double *y, int len)
+static void plt__scatter(const float *x, const float *y, int len)
 {
     PLT__ASSERT_NON_NULL(x, "plt.scatter");
     PLT__ASSERT_NON_NULL(y, "plt.scatter");
     PyObject *x_list = plt__pylist_from(x, (Py_ssize_t)len);
     PyObject *y_list = plt__pylist_from(y, (Py_ssize_t)len);
+    PyObject *result = PyObject_CallFunction(plt__function("scatter"), "(OO)", x_list, y_list);
+    plt__pyobj_check(result);
+}
+
+static void plt__plot_d(const double *x, const double *y, int len, const char *fmt, ...)
+{
+    PLT__ASSERT_NON_NULL(y, "plt.plot");
+    PyObject *x_list = NULL;
+    PyObject *y_list = NULL;
+    PyObject *fmt_uni = NULL;
+    PyObject *kwargs_dict = NULL;
+
+    if (x != NULL)
+    {
+        x_list = plt__pylist_d_from(x, (Py_ssize_t)len);
+        plt__pyobj_check(x_list);
+    }
+
+    y_list = plt__pylist_d_from(y, (Py_ssize_t)len);
+    plt__pyobj_check(y_list);
+
+    if (fmt != NULL)
+    {
+        fmt_uni = PyUnicode_FromString(fmt);
+        plt__pyobj_check(fmt_uni);
+    }
+
+    va_list kw_list;
+    va_start(kw_list, fmt);
+    kwargs_dict = plt__pydict_from(kw_list);
+    va_end(kw_list);
+
+    plt__py_plot(x_list, y_list, fmt_uni, kwargs_dict);
+}
+
+static void plt__scatter_d(const double *x, const double *y, int len)
+{
+    PLT__ASSERT_NON_NULL(x, "plt.scatter");
+    PLT__ASSERT_NON_NULL(y, "plt.scatter");
+    PyObject *x_list = plt__pylist_d_from(x, (Py_ssize_t)len);
+    PyObject *y_list = plt__pylist_d_from(y, (Py_ssize_t)len);
     PyObject *result = PyObject_CallFunction(plt__function("scatter"), "(OO)", x_list, y_list);
     plt__pyobj_check(result);
 }
@@ -308,7 +356,21 @@ static PyObject *plt__pydict_from(va_list list)
     return dict;
 }
 
-static PyObject *plt__pylist_from(const double *items, Py_ssize_t len)
+static PyObject *plt__pylist_from(const float *items, Py_ssize_t len)
+{
+    PyObject *list = PyList_New(len);
+    plt__pyobj_check(list);
+    for (Py_ssize_t i = 0; i < len; i++)
+    {
+        if (PyList_SetItem(list, i, PyFloat_FromDouble((double)items[i])) != 0)
+        {
+            plt__pyerr_print_and_exit();
+        }
+    }
+    return list;
+}
+
+static PyObject *plt__pylist_d_from(const double *items, Py_ssize_t len)
 {
     PyObject *list = PyList_New(len);
     plt__pyobj_check(list);
